@@ -43,6 +43,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -765,7 +766,12 @@ def _connect_websocket(url: str, pubkey: str) -> websocket.WebSocket:
         # Bounded, so an unanswered handshake cannot leave the ProxyCommand
         # (and the ssh above it) waiting forever. The timeout stays on the
         # socket, so lift it: an idle ssh session must not time out.
-        ws.connect(url, header=header, timeout=_CONNECT_TIMEOUT_SEC)
+        # The runtime rejects an upgrade that carries an Origin header with
+        # 403, treating it as a cross-origin browser request. A CLI is not a
+        # browser, so the header must not be sent at all.
+        ws.connect(
+            url, header=header, timeout=_CONNECT_TIMEOUT_SEC, suppress_origin=True
+        )
         ws.settimeout(None)
         return ws
     except websocket.WebSocketBadStatusException as e:
@@ -871,21 +877,29 @@ def _proxy_command(session: SessionState, identity: Optional[str], mode: str) ->
     """
     from colab_cli.common import state
 
+    win = sys.platform == "win32"
+
+    def path_arg(p: str) -> str:
+        """Forward slashes on Windows: Git for Windows' ssh runs ProxyCommand
+        through bash, which eats unquoted backslashes as escapes, while
+        CreateProcessW and Python accept `D:/...` paths just the same."""
+        return p.replace("\\", "/") if win else p
+
     if getattr(sys, "frozen", False):
         # The standalone binary (PyInstaller) has no separate Python to run
         # `-m colab_cli.cli` with; the binary itself is the CLI.
-        argv = [sys.executable]
+        argv = [path_arg(sys.executable)]
     else:
-        argv = [sys.executable, "-m", "colab_cli.cli"]
+        argv = [path_arg(sys.executable), "-m", "colab_cli.cli"]
     if state.auth_provider is not AuthProvider.OAUTH2:
         argv += ["--auth", state.auth_provider.value]
     if state.config_path:
-        argv += ["--config", os.path.abspath(state.config_path)]
+        argv += ["--config", path_arg(os.path.abspath(state.config_path))]
     argv += ["ssh", "--proxy-mode", "-s", session.name]
     if identity:
-        argv += ["--identity", identity]
+        argv += ["--identity", path_arg(identity)]
     argv += ["--colab-internal-mode", mode]
-    if sys.platform == "win32":
+    if win:
         command = subprocess.list2cmdline(argv)
     else:
         command = shlex.join(argv)
@@ -924,6 +938,27 @@ def _parse_forward(spec: str) -> str:
     return ":".join(parts)
 
 
+def _ssh_null_device() -> str:
+    """Null device path understood by the ``ssh`` that `colab ssh` runs.
+
+    Native Windows OpenSSH wants ``nul``, but MSYS/Cygwin builds (Git for
+    Windows' ``/usr/bin/ssh``) treat ``nul`` as a regular file and write the
+    host key into ``./nul``. Those builds ship ``msys-2.0.dll`` or
+    ``cygwin1.dll`` next to ``ssh.exe`` and understand ``/dev/null``.
+    """
+    if sys.platform != "win32":
+        return os.devnull
+    ssh_path = shutil.which(_openssh_tool("ssh"))
+    if ssh_path:
+        bin_dir = os.path.dirname(ssh_path)
+        if any(
+            os.path.exists(os.path.join(bin_dir, dll))
+            for dll in ("msys-2.0.dll", "cygwin1.dll")
+        ):
+            return "/dev/null"
+    return os.devnull
+
+
 def _ssh_base_args(
     proxy_command: str, identity: Optional[str], forwards: Sequence[str] = ()
 ) -> list[str]:
@@ -939,7 +974,7 @@ def _ssh_base_args(
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        f"UserKnownHostsFile={os.devnull}",
+        f"UserKnownHostsFile={_ssh_null_device()}",
         "-o",
         "ControlMaster=no",
         "-o",

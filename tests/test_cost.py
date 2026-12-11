@@ -206,7 +206,7 @@ def test_exec_budget_becomes_a_run_limit_and_exit_5(exec_session):
 
     def execute(code, **kw):
         calls.append(kw)
-        if code.startswith("import os; os.makedirs('/content'"):
+        if code.startswith("import os, warnings; warnings.filterwarnings("):
             return []
         raise RunLimitExceeded("The run limit of 1800s was reached. The kernel was interrupted.")
 
@@ -224,7 +224,7 @@ def test_exec_budget_becomes_a_run_limit_and_exit_5(exec_session):
 
 def test_exec_budget_without_json_prints_and_exits_5(exec_session):
     def execute(code, **kw):
-        if code.startswith("import os; os.makedirs('/content'"):
+        if code.startswith("import os, warnings; warnings.filterwarnings("):
             return []
         raise RunLimitExceeded("limit")
 

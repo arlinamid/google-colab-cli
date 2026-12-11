@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Tuple, Iterator, IO
 
 import filelock
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SessionState(BaseModel):
@@ -43,6 +43,13 @@ class SessionState(BaseModel):
     # runtime once its job has ended.
     profile: Optional[str] = None
     stop_when_done: Optional[bool] = None
+
+
+class UpdateNotice(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    affects: str
+    message: str
 
 
 class Settings(BaseModel):
@@ -81,6 +88,11 @@ class Settings(BaseModel):
     # Hourly compute-unit rate per accelerator ("NONE", "T4", ...), learned
     # whenever a runtime was the only one (cost.py), for per-runtime budgets.
     cost_rates: Dict[str, float] = {}
+    notices_url: str = (
+        "https://raw.githubusercontent.com/googlecolab/google-colab-cli/"
+        "refs/tags/notices/notices.json"
+    )
+    update_notices: list[UpdateNotice] = Field(default_factory=list)
     use_public_api: bool = False
     public_api_supported: Optional[bool] = None
     tunnel_api_supported: Optional[bool] = None

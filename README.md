@@ -74,6 +74,14 @@ This installs the `main` branch, which holds the latest release (and documentati
 
 **Standalone binary (no Python needed):** each release also has a single-file `colab` program: `colab-<version>-windows-x64.exe`, `colab-<version>-linux-x64` and `colab-<version>-macos-arm64` (Apple silicon; on an Intel Mac install with uv or pip). Download it from the [latest release](https://github.com/arlinamid/google-colab-cli/releases/latest), rename it to `colab` (`colab.exe` on Windows), put it on your `PATH`, and on Linux/macOS run `chmod +x colab`. `colab update` tells you when a new one is out; download it the same way (`colab update --install` only upgrades pip/uv installs). The binary includes the tray panel (`colab tray`). To build one yourself: `uv run --locked --exact --no-dev --extra tray --with pyinstaller python packaging/build_binary.py` (then `uv sync` to get the dev tools back).
 
+### Google Antigravity Plugin
+
+Install the bundled [`colab-operator`](skills/colab-operator/SKILL.md) skill and [Colab MCP Server](https://github.com/googlecolab/colab-mcp) (requires [`uv`](https://docs.astral.sh/uv/)) in [Google Antigravity](https://antigravity.google):
+
+```bash
+agy plugin install https://github.com/googlecolab/google-colab-cli
+```
+
 ---
 
 ## Quick Start
@@ -233,7 +241,7 @@ colab exec -s analysis -f report.ipynb --check --cells "Setup,4-6" --stop-on-err
 
 ## Usage Notes
 
-* **Machine shape:** Use `--high-mem` with `colab new`, `colab run`, or `colab ssh` (when auto-creating a runtime) to request a high-RAM machine shape. Requires Colab Pro or Pro+ entitlement for supported accelerators (CPU, T4, A100, etc.). L4 and TPU runtimes ignore this flag because they only offer one shape. Machine shape is shown in `colab sessions` and `colab status`.
+* **Machine shape:** Use `--high-mem` with `colab new`, `colab run`, or `colab ssh` (when auto-creating a runtime) to request a high-RAM machine shape. Requires Colab Pro or Pro+ entitlement for supported accelerators (CPU, T4, A100, etc.). Single-shape runtimes (G4, L4, H100, v5e1, v6e1) ignore this flag. Machine shape is shown in `colab sessions` and `colab status`.
 * **TTY Requirements:** `colab repl` and interactive `colab ssh` expect a local TTY. When running inside automated scripts or pipelines, pipe stdin to `colab repl` (e.g., `echo "print(1)" | colab repl`) to trigger its non-interactive mode, or run one-shot shell commands with `colab ssh -s NAME -- CMD` (e.g., `colab ssh -s NAME -- ls /content`); pass untrusted values as separate arguments (after `--` where the program accepts it), since a single argument is a remote shell line. `colab ssh` needs a local `ssh` client and key, so where it can't work (no client or key, a tool not on the minimal ssh environment's `PATH`, or the runtime's concurrent SSH connections in use), pipe the commands to `colab exec` with IPython's `!` prefix (e.g., `echo '!ls /content' | colab exec`); each `!` line is its own shell and IPython expands `{expr}` and `$name` in it, so start a multi-line script with `%%bash` and keep untrusted text out of `!` lines.
 * **Drive mount and multiple Google accounts:** `colab drivemount` prints a consent URL (and opens it in the browser when it can) and waits up to 10 minutes. On the account chooser, select the same account the CLI authenticated as (`colab whoami` / the `login_hint` in the URL). A browser that is signed into several accounts otherwise attributes the Drive session to the active account, and Colab rejects the mount with HTTP 400. `--authuser N` appends that index to the consent URL when the chooser keeps opening the wrong account.
 * **Git Bash on Windows:** Git Bash rewrites arguments that look like POSIX paths, so `/content/x` reaches Windows programs as `C:/Program Files/Git/content/x`. `colab ls`, `rm`, `upload`, `download`, `edit`, `inspect --files`, the remote command of `colab ssh -- CMD` and `colab job start -- CMD`, and the script arguments of `colab run` turn such remote paths back (also after `--opt=`). Python code you pipe to `colab exec` is not rewritten by Git Bash.

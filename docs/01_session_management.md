@@ -1,5 +1,12 @@
 ---
 log:
+2026-12-11: Synced upstream to #350. Body-less POSTs now always carry a two-byte `{}` body (upstream #316), replacing this fork's proxy-only empty chunked body from 2026-11-25 (`Client._uses_proxy` is gone): Google's frontend answers `Content-Length: 0` with 411 also on direct connections (upstream issues #299, #270, confirmed through a proxy there). `colab stop -s <endpoint>` (upstream #315) works next to this fork's `--endpoint`; `-s ""` with `--all` is refused like any `-s` (exit 2). `colab start` is a hidden alias of `colab new` (#302).
+2026-12-06: Inverted `HIGH_MEM_ONLY_ACCELERATORS` into the `HIGH_MEM_MACHINES` allowlist (`NONE`, `T4`, `A100`) so any other accelerator defaults to omitting `shape=hm`.
+2026-12-06: Added `G4` and `H100` to `HIGH_MEM_ONLY_ACCELERATORS` so `--high-mem` resolves to `Shape.STANDARD` (omitting `shape=hm`) and prints the ignored notice instead of triggering HTTP 400 from `/tun/m/assign`.
+2026-12-04: Changed global `--public-api/--no-public-api` CLI option in `cli.py` to `Optional[bool] = None` so `settings.json`'s `use_public_api` takes effect whenever the flag and `COLAB_CLI_PUBLIC_API` are omitted (instead of being overridden to `False`).
+2026-12-04: `colab stop` now rejects combining `-s/--session` with `--all` (printing an error to stderr and exiting with status 2 before syncing or unassigning sessions).
+2026-12-02: `colab stop -s <target>` now falls back to `list_assignments()` and matches by server endpoint when `<target>` is not found in local state, allowing orphaned (`[?]`) assignments to be stopped directly (discussion #309).
+2026-12-01: Extracted `assign_runtime` in `session.py` (shared by `colab new` and `colab run`) to translate exhausted `HTTP 502/503/504` and `ReadTimeout` allocation failures into actionable CLI messages (including the browser Colab Terms of Service acceptance hint for first-time/newly entitled accounts, `colab sessions`, and `COLAB_CLI_REQUEST_TIMEOUT`) with exit code 1 instead of raw tracebacks (#273).
 2026-11-25: Behind a forward proxy, body-less POSTs (`/tun/m/assign`, unassign) are sent with an empty chunked body (`data=iter(())`, `Transfer-Encoding: chunked`, no `Content-Length`): the proxy-fronted Colab frontend answered `Content-Length: 0` with 411 Length Required (upstream issue #270). `Client._uses_proxy` asks requests whether the URL goes through a proxy (environment, `NO_PROXY`, the session's own proxies); without one the request is unchanged. Unit-tested only; no forward proxy was available for a live test.
 2026-11-25: Merged upstream #277: `colab stop -s <name>` exits 1 when the named session does not exist (or has vanished from the backend), through `State.get_session`; `--all` with no sessions, `--orphans` and `--endpoint` are unchanged (#251).
 2026-11-20: `colab attach --endpoint ID [-s NAME]` saves a runtime that has no local session (opened in the Colab web UI, or by colab on another computer) as a local session, from the assignment's proxy URL and token (`/tun/m/assignments`), so every session command works on it. Default name `web-<first 6 of the id's last part>`; an endpoint that is already a session says so; an unknown endpoint exits 1; an existing name exits 2. The CLI starts its own kernel; `/content` is shared with the notebook. Tested live: a web UI runtime attached, then files uploaded with `colab upload`, over `colab ssh -- sh -c 'cat > ...'` and with Windows OpenSSH scp through `colab ssh --proxy-mode`; all three showed in the notebook's Files panel.
@@ -62,7 +69,7 @@ Defines the RAM profile for runtimes that support a choice (CPU, T4, A100, etc.)
 - `STANDARD` (default): omit the `shape` query param on assign.
 - `HIGH_RAM`: send `shape=hm` on assign (requires Colab Pro/Pro+ entitlement).
 
-Accelerators with only one shape (L4, v5e1, v6e1) ignore `--high-mem`.
+Accelerators with only one shape (G4, L4, H100, v5e1, v6e1) ignore `--high-mem`.
 
 ### 4. CLI Mapping
 The CLI maps user flags to these backend parameters:
@@ -101,8 +108,13 @@ response never arrived. A runtime found then is returned and saved like any othe
 If none is found, a timeout raises `AssignmentTimeoutError` (a `TimeoutError`, so
 the CLI prints it as one `[colab]` line) naming `colab sessions`,
 `colab stop --orphans` and `COLAB_CLI_REQUEST_TIMEOUT`; a final 502/503/504 is
-re-raised. Failed initial/recovery GETs propagate to the caller. There is no
-unlimited wait.
+re-raised. Failed initial/recovery GETs propagate to the caller. At the CLI
+layer (`assign_runtime`, shared by `colab new` and `colab run`, upstream #308),
+exhausted `502`/`503`/`504` responses and `ReadTimeout` errors are translated
+into actionable stderr diagnostics (including accepting the Colab Terms of
+Service at `https://colab.research.google.com/`, checking `colab sessions`, and
+`COLAB_CLI_REQUEST_TIMEOUT`) and exit code `1` instead of raw tracebacks. There
+is no unlimited wait.
 
 ```bash
 COLAB_CLI_REQUEST_TIMEOUT=300 COLAB_CLI_ASSIGN_RETRIES=3 COLAB_CLI_RETRY_BACKOFF=10 \
@@ -146,7 +158,8 @@ end to end; mocked timeouts alone do not establish backend compatibility.
 - **`--all`**: Stops every local session that is still assigned on the server (`state.sync_sessions()`), one by one, then prints `Stopped N session(s).` It cannot be combined with `-s` or `--orphans` (exit 2).
 - **`--orphans [--yes]`**: Lists server-side runtimes with no local session and unassigns them after confirmation.
 - **`--endpoint <id>`**: Stops the one runtime with this endpoint (as `colab sessions` lists it), without asking, whether or not a local session knows it. If a local session has that endpoint it is stopped like `-s NAME` (kernel, backend, local state); an endpoint the server does not list exits 1. It must be used alone (exit 2 with `-s`, `--orphans` or `--all`).
-- **Missing sessions**: Stopping a specific session (`colab stop` or `colab stop -s <name>`) exits with code 1 if no matching active session exists. `colab stop --all` exits 0 when no sessions are active.
+- **Endpoint fallback** (upstream #315): If `-s <target>` does not match a local session name, `colab stop` queries `list_assignments()` and matches by server endpoint ID (as shown in `colab sessions`), unassigning the matching runtime and removing any local entry referencing that endpoint.
+- **Missing sessions**: Stopping a specific session (`colab stop` or `colab stop -s <name>`) exits with code 1 if no matching local session or server endpoint exists. `colab stop --all` exits 0 when no sessions are active.
 
 ### 4. Session Listing (`colab sessions`)
 - **API**: `GET https://colab.research.google.com/tun/m/assignments` (based on `colab-agent` implementation).
@@ -169,6 +182,7 @@ The runtime proxy token (`runtimeProxyInfo.token`) authenticates every request t
     - `--auth`: Authentication strategy (`oauth2` or `adc`, default: `oauth2`). User ADC credentials require `gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory`.
     - `-c`, `--client-oauth-config`: Path to the client secrets JSON file (default: `~/.colab-cli-oauth-config.json`).
     - `--config`: Path to the session state JSON file (default: `~/.config/colab-cli/sessions.json`).
+    - `--public-api/--no-public-api`: Select the Colab Public API (`colaboratory.googleapis.com`) vs. the legacy tunnel API (`COLAB_CLI_PUBLIC_API` env var; defaults to `None` so `~/.config/colab-cli/settings.json`'s `use_public_api` applies when unset, which itself defaults to `False`).
 - **Token Storage**: Credentials are persisted to the OS native keyring via the `keyring` library (`service_name="google-colab-cli"`, `username="oauth_token"`) after the initial flow. If the keyring is inaccessible or locked, `_run_remote_flow` is invoked for the current run and a warning is printed to stderr. A legacy `~/.config/colab-cli/token.json` is migrated into the keyring on first use and deleted after a successful keyring write, or immediately if the keyring already holds a token.
 - Use `requests` for robust HTTP interactions and `pydantic` for schema validation.
 - Handle authentication headers (likely `Authorization: Bearer <token>` or cookies).
@@ -185,7 +199,9 @@ TDD is mandatory for all session management features.
 ### 1. Mock Assignment API
 - **Test Case**: Verify `colab new` correctly parses a `PostAssignmentResponse` and stores it in the local `StateStore`.
 - **Test Case**: Verify `colab stop` sends a `POST` request with the correct XSRF token to the unassign endpoint.
+- **Test Case**: Verify `colab stop -s <endpoint>` unassigns an orphaned server-side assignment matched via `list_assignments()` (and removes any local record pointing to that endpoint).
 - **Test Case**: Verify `colab stop -s <missing>` prints a not-found error and exits with status 1 without calling unassign.
+- **Test Case**: Verify `colab stop -s <name> --all` prints an error to stderr and exits with status 2 without syncing or unassigning sessions.
 - **Test Case**: Verify that the path provided via `-c` is correctly passed to the authentication flow.
 - **Mocking**: Use `unittest.mock` to intercept `requests.Session.request` and return simulated XSSI-prefixed JSON payloads matching the HAR traces.
 

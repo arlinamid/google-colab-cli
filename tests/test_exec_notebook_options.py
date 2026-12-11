@@ -58,7 +58,7 @@ def _runtime_running(mock_runtime_class, fail_on=()):
     ran = []
 
     def execute_code(code, output_hook=None, **kwargs):
-        if code.startswith("import os; os.makedirs('/content'"):
+        if code.startswith("import os, warnings; warnings.filterwarnings("):
             return []
         ran.append(code)
         if any(marker in code for marker in fail_on):
@@ -211,7 +211,7 @@ def test_exec_records_the_running_cell_for_the_tray(tmp_path, mock_runtime_class
     seen = []
 
     def execute_code(code, output_hook=None, **kwargs):
-        if not code.startswith("import os; os.makedirs('/content'"):
+        if not code.startswith("import os, warnings; warnings.filterwarnings("):
             seen.append(dict(session.activity))
         return [{"output_type": "stream", "name": "stdout", "text": "ok\n"}]
 

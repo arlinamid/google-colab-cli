@@ -58,7 +58,7 @@ def test_update_hint_for_a_binary_points_to_the_download(frozen):
 
 def test_install_flag_refuses_for_a_binary(frozen, mocker):
     mocker.patch("colab_cli.auto_update.platform.system", return_value="Linux")
-    mocker.patch("colab_cli.auto_update.check_for_updates")
+    mocker.patch("colab_cli.auto_update.check_for_updates", return_value="2.0")
     run = mocker.patch("colab_cli.auto_update.subprocess.run")
     mocker.patch("colab_cli.auto_update.get_app_version", return_value="1.0")
     settings = SimpleNamespace(latest_version="2.0", latest_wheel_url="https://x/w.whl")

@@ -323,7 +323,7 @@ def update_command(
     ] = False,
 ):
     """Check this fork's releases for an update; also report new Google releases"""
-    auto_update.check_for_updates(quiet=False)
+    latest = auto_update.check_for_updates(quiet=False)
     if not install:
         return
 
@@ -334,12 +334,7 @@ def update_command(
         )
         raise typer.Exit(code=1)
 
-    # Skip the install when the current version already matches (or exceeds)
-    # the latest known version, to avoid an unnecessary subprocess call.
-    settings = state.settings_store.load()
-    if settings.latest_version and not auto_update._is_newer(
-        settings.latest_version, auto_update.get_app_version()
-    ):
+    if not auto_update._is_newer(latest, auto_update.get_app_version()):
         return
 
     auto_update.self_install()

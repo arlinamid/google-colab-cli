@@ -168,9 +168,18 @@ class ContentsClient:
         if params:
             req_params.update(params)
 
-        response = self._session.request(
-            method, url, params=req_params, json=json_data, timeout=REQUEST_TIMEOUT
-        )
+        try:
+            response = self._session.request(
+                method, url, params=req_params, json=json_data, timeout=REQUEST_TIMEOUT
+            )
+        except requests.RequestException as e:
+            msg = f"Request failed ({type(e).__name__}) for {method} {path}"
+            try:
+                raise type(e)(msg, request=e.request, response=e.response) from None
+            except TypeError:
+                raise requests.RequestException(
+                    msg, request=e.request, response=e.response
+                ) from None
 
         if get_status_code(response) == 404:
             raise FileNotFoundError(f"File or directory not found: {path}")
@@ -178,13 +187,13 @@ class ContentsClient:
         try:
             response.raise_for_status()
         except requests.HTTPError as e:
-            # requests names the full URL, and the runtime proxy token is a
-            # query parameter of it: report the status and path only.
-            resp = e.response or response
-            reason = getattr(resp, "reason", None) or "Error"
+            status = get_status_code(response)
+            reason = getattr(response, "reason", None)
+            detail = f" {reason}" if isinstance(reason, str) and reason else ""
             raise requests.HTTPError(
-                f"{resp.status_code} {reason} for /api/contents/{quoted_path}",
-                response=resp,
+                f"HTTP {status}{detail} for {method} {path}",
+                request=e.request,
+                response=e.response,
             ) from None
 
         # DELETE doesn't return JSON

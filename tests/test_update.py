@@ -12,14 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import json
+import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from typer.testing import CliRunner
 
+from colab_cli import auto_update
 from colab_cli.cli import app
-from colab_cli.state import Settings
+from colab_cli.state import Settings, UpdateNotice
 
 runner = CliRunner()
 
@@ -43,6 +46,7 @@ def fake_settings(mocker):
         kwargs = {
             "update_url": "http://google.test",
             "fork_release_url": "http://fork.test",
+            "notices_url": "http://notices.test",
             "last_check": None,
             **overrides,
         }
@@ -89,13 +93,14 @@ def fork_payload(v, *, wheel=True):
 
 @pytest.fixture
 def mock_sources(mocker):
-    """Stub ``urlopen``: the fork's GitHub release and Google's PyPI JSON.
+    """Stub ``urlopen``: the fork's GitHub release, Google's PyPI JSON and notices.
 
     ``fork``/``google`` are versions (None: that source fails); ``error``
-    makes every fetch fail.
+    makes every fetch fail. ``notices`` is the notices payload; the default
+    "404" answers HTTP 404 (no notices tag), and an exception is raised.
     """
 
-    def _mock(fork=None, google=None, *, error=None, fork_wheel=True):
+    def _mock(fork=None, google=None, *, error=None, fork_wheel=True, notices="404"):
         def _open(url, timeout=None):
             target = getattr(url, "full_url", url)
             if error is not None:
@@ -108,6 +113,14 @@ def mock_sources(mocker):
                 if google is None:
                     raise OSError("pypi down")
                 payload = {"info": {"version": google}}
+            elif "notices.test" in target:
+                if notices == "404":
+                    raise urllib.error.HTTPError(
+                        target, 404, "Not Found", {}, io.BytesIO(b"")
+                    )
+                if isinstance(notices, BaseException):
+                    raise notices
+                payload = notices
             else:
                 raise AssertionError(f"unexpected URL {target}")
             response = mocker.MagicMock()
@@ -549,6 +562,24 @@ def test_install_flag_runs_uv_tool_install(
     assert cmd == ["uv", "tool", "install", "--force", WHEEL.format(v="1.1.0")]
 
 
+def test_self_install_runs_uv_tool_install_windows_separators(mocker, fake_settings):
+    """The uv tools directory is found whatever its case (``UV\\Tools``)."""
+    fake_settings(latest_wheel_url=WHEEL.format(v="1.1.0"))
+    mocker.patch(
+        "sys.executable",
+        r"C:\Users\user\AppData\Roaming\UV\Tools\google-colab-cli\Scripts\python.exe",
+    )
+    run = mocker.patch(
+        "colab_cli.auto_update.subprocess.run",
+        return_value=mocker.Mock(returncode=0),
+    )
+
+    auto_update.self_install()
+    run.assert_called_once_with(
+        ["uv", "tool", "install", "--force", WHEEL.format(v="1.1.0")]
+    )
+
+
 def test_install_flag_errors_on_unsupported_platform(
     mocker, app_version, fake_settings, mock_sources
 ):
@@ -807,3 +838,240 @@ def test_explicit_update_check_still_prints_to_stdout(app_version, fake_settings
     fake_settings()
     result = runner.invoke(app, ["update"])
     assert "available: 1.1.0" in result.stdout
+
+
+# ---------- Google's version-gated notices (upstream #276) ---------------
+
+
+@pytest.mark.parametrize(
+    "candidate, current, expected",
+    [
+        ("1.1.0", "1.0.0", True),
+        ("1.1.0", "1.1.0rc1", True),
+        ("0.8.1.1", "0.8.1", True),
+        ("1.1.0rc1", "1.0.0", False),
+        ("1.1.0.dev0", "1.0.0", False),
+        ("1.1.0+local", "1.0.0", False),
+        ("not-a-version", "1.0.0", False),
+        ("1.1.0", "unknown", False),
+        (None, "1.0.0", False),
+    ],
+)
+def test_is_newer_rejects_prereleases_and_invalid(candidate, current, expected):
+    assert auto_update._is_newer(candidate, current) is expected
+
+
+def test_notice_shown_when_up_to_date_on_explicit_update(
+    app_version, fake_settings, mock_sources
+):
+    app_version("1.0.0")
+    mock_sources(
+        fork="1.0.0",
+        google="1.0.0",
+        notices=[{"affects": "<=1.0.0", "message": "Tunnel backend retires soon."}],
+    )
+    fake_settings()
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "up to date (version: 1.0.0, latest: 1.0.0)" in result.stdout
+    assert "[colab] Notice: Tunnel backend retires soon." in result.stdout
+    assert "To silence this check" not in result.output
+
+
+def test_notice_in_background_check_goes_to_stderr(
+    app_version, fake_settings, mock_sources
+):
+    app_version("1.0.0")
+    mock_sources(
+        fork="1.0.0",
+        google="1.0.0",
+        notices=[{"affects": "<1.1.0", "message": "Advisory for 1.0 users."}],
+    )
+    fake_settings(last_check=datetime.now(timezone.utc) - timedelta(days=2))
+
+    result = runner.invoke(app, ["sessions"])
+    assert result.exit_code == 0
+    assert "[colab] Notice: Advisory for 1.0 users." in result.stderr
+    assert "Notice" not in result.stdout
+    assert result.stderr.count("To silence this check") == 1
+
+
+def test_cached_notice_shown_when_throttled(mocker, app_version, fake_settings):
+    app_version("1.0.0")
+    fake_settings(
+        last_check=datetime.now(timezone.utc) - timedelta(hours=1),
+        latest_version="1.0.0",
+        update_notices=[UpdateNotice(affects="<=1.0.0", message="Cached advisory.")],
+    )
+    check = mocker.patch("colab_cli.auto_update.check_for_updates")
+
+    result = runner.invoke(app, ["sessions"])
+    assert result.exit_code == 0
+    assert check.call_count == 0
+    assert "A new version" not in result.output
+    assert "[colab] Notice: Cached advisory." in result.stderr
+    assert result.stderr.count("To silence this check") == 1
+
+
+def test_fork_upgrade_and_notice_share_one_disable_hint(
+    mocker, app_version, fake_settings, mock_sources
+):
+    app_version("0.8.0.6")
+    mock_sources(
+        fork="0.8.1.1",
+        google="0.8.1",
+        notices=[{"affects": "<0.8.1", "message": "Update for the ssh 403 fix."}],
+    )
+    fake_settings(last_check=datetime.now(timezone.utc) - timedelta(days=2))
+    mocker.patch("sys.executable", "/usr/bin/python")
+
+    result = runner.invoke(app, ["sessions"])
+    assert result.exit_code == 0
+    assert "available: 0.8.1.1 (current: 0.8.0.6)" in result.stderr
+    assert "[colab] Notice: Update for the ssh 403 fix." in result.stderr
+    assert result.stderr.count("To silence this check") == 1
+
+
+@pytest.mark.parametrize(
+    "installed, present, absent",
+    [
+        ("0.7.5", ["Security fix in 0.8.0", "Breaking in 1.0.0"], ["Only 2.x"]),
+        ("0.8.0.6", ["Breaking in 1.0.0"], ["Security fix in 0.8.0", "Only 2.x"]),
+        ("1.0.0", [], ["Security fix in 0.8.0", "Breaking in 1.0.0", "Only 2.x"]),
+    ],
+)
+def test_notice_specifier_filtering(
+    app_version, fake_settings, mock_sources, installed, present, absent
+):
+    app_version(installed)
+    mock_sources(
+        fork=installed,
+        google="1.0.0",
+        notices={
+            "notices": [
+                {"affects": "<0.8.0", "message": "Security fix in 0.8.0", "x": 1},
+                {"affects": "<1.0.0", "message": "Breaking in 1.0.0"},
+                {"affects": ">=2.0.0", "message": "Only 2.x"},
+                {"affects": "", "message": "Empty specifier ignored"},
+                {"affects": "not-a-specifier", "message": "Invalid specifier ignored"},
+            ]
+        },
+    )
+    fake_settings()
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    for msg in present:
+        assert f"[colab] Notice: {msg}" in result.output
+    for msg in absent + ["Empty specifier ignored", "Invalid specifier ignored"]:
+        assert msg not in result.output
+
+
+def test_cached_notice_stops_after_upgrade(mocker, app_version, fake_settings):
+    app_version("1.0.0")
+    fake_settings(
+        last_check=datetime.now(timezone.utc) - timedelta(hours=1),
+        latest_version="1.0.0",
+        update_notices=[UpdateNotice(affects="<1.0.0", message="Old notice")],
+    )
+    mocker.patch("colab_cli.auto_update.check_for_updates")
+
+    result = runner.invoke(app, ["sessions"])
+    assert result.exit_code == 0
+    assert "Old notice" not in result.output
+
+
+def test_notices_404_is_silent_and_clears_the_cache(
+    app_version, fake_settings, mock_sources
+):
+    app_version("1.0.0")
+    mock_sources(fork="1.0.0", google="1.0.0")
+    settings = fake_settings(
+        update_notices=[UpdateNotice(affects="<=1.0.0", message="Retracted notice")]
+    )
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "Warning" not in result.output
+    assert "Retracted notice" not in result.output
+    assert settings.update_notices == []
+
+
+def test_notices_fetch_failure_keeps_the_cache(app_version, fake_settings, mock_sources):
+    app_version("1.0.0")
+    mock_sources(fork="1.0.0", google="1.0.0", notices=OSError("cdn unreachable"))
+    settings = fake_settings(
+        update_notices=[UpdateNotice(affects="<=1.0.0", message="Cached notice")]
+    )
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert len(settings.update_notices) == 1
+    assert "[colab] Notice: Cached notice" in result.output
+
+
+def test_notice_shown_when_release_sources_fail(
+    app_version, fake_settings, mock_sources
+):
+    app_version("1.0.0")
+    mock_sources(
+        fork=None,
+        google=None,
+        notices=[{"affects": "<=1.0.0", "message": "Standalone GitHub notice"}],
+    )
+    fake_settings()
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "[colab] Notice: Standalone GitHub notice" in result.output
+
+
+def test_notice_is_sanitized_and_capped(app_version, fake_settings, mock_sources):
+    app_version("1.0.0")
+    mock_sources(
+        fork="1.0.0",
+        google="1.0.0",
+        notices=[
+            {"affects": "<=1.0.0", "message": "\x1b[31mRed\x1b[0m\rOverwrite\x07\nLine2"},
+            {"affects": "<=1.0.0", "message": "x" * 700},
+            {"affects": "<=1.0.0", "message": "Third notice"},
+            {"affects": "<=1.0.0", "message": "Fourth notice dropped"},
+        ],
+    )
+    fake_settings()
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "\x1b" not in result.output and "\x07" not in result.output
+    assert "[colab] Notice: Red Overwrite Line2" in result.output
+    assert "[colab] Notice: " + "x" * 500 in result.output
+    assert "x" * 501 not in result.output
+    assert "Fourth notice dropped" not in result.output
+
+
+def test_notice_skipped_for_a_git_sha_version(app_version, fake_settings, mock_sources):
+    app_version("0abf82d")
+    mock_sources(
+        fork="1.0.0",
+        google="1.0.0",
+        notices=[{"affects": "<2.0.0", "message": "Should not crash dev version"}],
+    )
+    fake_settings()
+
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "Should not crash dev version" not in result.output
+
+
+def test_notice_silenced_when_update_check_disabled(mocker, app_version, fake_settings):
+    app_version("1.0.0")
+    fake_settings(
+        enable_update_check=False,
+        update_notices=[UpdateNotice(affects="<=1.0.0", message="Silenced notice")],
+    )
+    mocker.patch("colab_cli.auto_update.check_for_updates")
+
+    result = runner.invoke(app, ["sessions"])
+    assert result.exit_code == 0
+    assert "Silenced notice" not in result.output

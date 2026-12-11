@@ -99,28 +99,24 @@ class Shape(int, Enum):
     HIGH_RAM = 1
 
 
-# Accelerators that only exist in a single (high-memory) shape; the assign
-# endpoint ignores shape=hm for these (colab-vscode forces STANDARD).
-HIGH_MEM_ONLY_ACCELERATORS = frozenset(
-    {Accelerator.L4, Accelerator.V5E1, Accelerator.V6E1}
-)
+# Accelerators that offer a distinct high-RAM shape (shape=hm) on /tun/m/assign;
+# all other accelerators only have a single shape and reject shape=hm with HTTP 400.
+HIGH_MEM_MACHINES = frozenset({Accelerator.NONE, Accelerator.T4, Accelerator.A100})
 
 
 def resolve_assign_shape(
     accelerator: Optional[Accelerator],
     *,
     high_mem: bool = False,
-) -> Optional[Shape]:
-    """Map CLI intent to the shape query param for /tun/m/assign.
+) -> Shape:
+    """Map CLI intent to the machine shape for /tun/m/assign.
 
     Returns ``Shape.HIGH_RAM`` when high memory was requested and the
-    accelerator supports a choice; otherwise ``None`` (omit the URL param).
+    accelerator supports a choice; otherwise ``Shape.STANDARD``.
     """
-    if not high_mem:
-        return None
-    if accelerator in HIGH_MEM_ONLY_ACCELERATORS:
-        return None
-    return Shape.HIGH_RAM
+    if high_mem and (accelerator is None or accelerator in HIGH_MEM_MACHINES):
+        return Shape.HIGH_RAM
+    return Shape.STANDARD
 
 
 def shape_display_label(shape: Union[Shape, str, int, None]) -> str:
@@ -298,20 +294,6 @@ class Client:
             return v
         return v[len(XSSI_PREFIX) :]
 
-    def _uses_proxy(self, endpoint: str) -> bool:
-        """Whether requests would send ``endpoint`` through a proxy.
-
-        A forward proxy in front of Colab answers a POST that carries a
-        Content-Length, even 0, with 411 Length Required but passes a chunked
-        one (upstream issue #270), so body-less POSTs through a proxy are sent
-        with an empty chunked body. Without a proxy nothing changes.
-        """
-        proxies = requests.utils.get_environ_proxies(endpoint)
-        session_proxies = getattr(self.session, "proxies", None)
-        if isinstance(session_proxies, dict):
-            proxies = {**proxies, **session_proxies}
-        return bool(requests.utils.select_proxy(endpoint, proxies))
-
     def _issue_request(
         self,
         endpoint: str,
@@ -339,12 +321,12 @@ class Client:
             if timeout:
                 kwargs["timeout"] = float(timeout)
 
-        if (
-            method == "POST"
-            and not any(k in kwargs for k in ("data", "json", "files"))
-            and self._uses_proxy(endpoint)
+        # Some Google frontend edges reject body-less POSTs with 411 Length
+        # Required even when requests emits Content-Length: 0.
+        if method.upper() == "POST" and not any(
+            kwargs.get(k) is not None for k in ("data", "json", "files")
         ):
-            kwargs["data"] = iter(())
+            kwargs["data"] = b"{}"
 
         self.logger.debug(f"Request: {method} {endpoint}")
         self.logger.debug(f"Params: {params}")

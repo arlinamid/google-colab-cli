@@ -26,7 +26,7 @@ from colab_cli.runtime import SessionConnectionLost
 
 runner = CliRunner()
 
-CHDIR = "import os; os.makedirs('/content'"
+CHDIR = "import os, warnings; warnings.filterwarnings("
 
 
 def _tb(cell_line: int, code: str):

@@ -1,5 +1,8 @@
 ---
 log:
+2026-12-11: Synced upstream #325 (no `Origin` header, see 2026-12-04) and #295 (MSYS ssh, see 2026-11-27). The WebSocket connect keeps this fork's bounded handshake (`timeout=_CONNECT_TIMEOUT_SEC`, lifted afterwards) and adds `suppress_origin=True`. Without it every `colab ssh` on a fresh runtime has failed with HTTP 403 since 2026-12-02 (upstream issue #320). `_ssh_null_device` checks the ssh that `colab ssh` actually runs (`_openssh_tool`), not the first one on PATH, and the standalone binary's ProxyCommand also gets forward slashes.
+2026-12-04: `colab ssh` no longer sends an `Origin` header on the `/colab/ssh` upgrade (`suppress_origin=True`); the runtime rejects an upgrade that carries one with HTTP 403.
+2026-11-27: Fixed `colab ssh` under Git for Windows' MSYS `ssh` (`/usr/bin/ssh` in Git Bash): ProxyCommand path arguments now use forward slashes on Windows (bash stripped the backslashes, failing with `D:Projects...python.exe: not found`), and `UserKnownHostsFile` is `/dev/null` when `ssh.exe` is an MSYS/Cygwin build (it wrote the host key to a `./nul` file). Native Windows OpenSSH keeps `nul`. (Upstream; this fork runs Windows OpenSSH when it is installed, so MSYS ssh is only the fallback.)
 2026-11-25: `_ssh_base_args` passes `-o ControlMaster=no -o ControlPath=none` (upstream discussion #247). With `ControlMaster auto` under `Host *` in `~/.ssh/config`, every session resolved to the same socket (`root@colab-runtime-22`), so OpenSSH reused session A's master without running B's ProxyCommand and `colab ssh -s B` ran on A's runtime (and the persisted master held A's only SSH slot). Command-line options win over the config file; it applies to `colab ssh`, `-- CMD`, `forward` and scp (`--via ssh`). Windows OpenSSH 9.5 accepts both options. Own `Host <alias>` entries with `--proxy-mode` are unaffected.
 2026-11-23: Updated `integration/repro_windows_ssh/test.py` to check cached OAuth2 credentials via the OS `keyring` (`KEYRING_SERVICE_NAME` / `KEYRING_USERNAME`) instead of the removed `TOKEN_CONFIG_PATH`, and added portable import and prerequisite-skip regression tests in `tests/test_windows_ssh.py`.
 2026-11-20: A default key for `colab ssh` and `colab forward` without `-i`: `COLAB_CLI_SSH_IDENTITY`, else `ssh_identity` in `settings.json`, else `~/.ssh/id_ed25519.pub` / `id_ecdsa.pub` (`_default_identity`). The tray's SSH and forward buttons pass no `-i`, so a key with another name (e.g. `~/.ssh/colab_ed25519`) could not be used from there. The no-key message names the setting. Tested live: `colab ssh -- CMD` without `-i`, and the tray's SSH button on an attached web UI runtime.
@@ -139,7 +142,14 @@ session (never creating one); every word from CMD on goes to CMD, flags too.
    falls back to the login home.
    On native Windows, the ProxyCommand uses `subprocess.list2cmdline` for
    CreateProcessW argument parsing; POSIX systems continue to use `shlex.join`.
-   The local `UserKnownHostsFile` uses `os.devnull` (`nul` on Windows).
+   Path arguments (the interpreter, `--config`, `--identity`) are emitted with
+   forward slashes on Windows: Git for Windows' MSYS `ssh` (`/usr/bin/ssh` in
+   Git Bash) runs ProxyCommand as `bash -c "exec <cmd>"`, which strips unquoted
+   backslashes, while CreateProcessW and Python accept `D:/...` unchanged.
+   The local `UserKnownHostsFile` uses `os.devnull` (`nul` on Windows), except
+   when the ssh that `colab ssh` runs is an MSYS/Cygwin build (`msys-2.0.dll`
+   or `cygwin1.dll` beside `ssh.exe`): those treat `nul` as a regular file and
+   write the host key to `./nul`, so they get `/dev/null`.
    Connection multiplexing is turned off (`ControlMaster=no`, `ControlPath=none`):
    a `ControlMaster auto` in `~/.ssh/config` would otherwise send every session
    over the first session's socket, since all of them connect to `root@colab-runtime`.
@@ -243,6 +253,10 @@ interpreter installed under a path with spaces. Assertions check exact argv
 preservation for spaces, quotes, shell punctuation, backslashes, Unicode, and
 identity paths. A separate test launches the real Windows OpenSSH client with
 a local stub ProxyCommand and verifies its argv, without contacting Colab.
+When Git for Windows is installed, the ProxyCommand is also run through its
+`bash -c "exec ..."` (how MSYS `ssh` launches it) with interpreters under
+paths with and without spaces. The null-device choice is checked for native
+OpenSSH and for MSYS/Cygwin `ssh.exe` layouts.
 Portable tests also check registration without SIGHUP, the local null
 device, and `integration/repro_windows_ssh/test.py` import and prerequisite
 skip paths across platforms. Existing POSIX shell quoting and teardown tests

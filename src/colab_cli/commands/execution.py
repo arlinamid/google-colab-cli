@@ -258,6 +258,73 @@ def _check_blocks(blocks) -> None:
             typer.echo(f"  {problem}", err=True)
         raise typer.Exit(2)
     typer.echo(f"[colab] Check passed ({len(blocks)} cell(s)).")
+def _is_systemexit(out: dict) -> bool:
+    """True iff this kernel output represents `raise SystemExit(...)` / `sys.exit(...)`."""
+    return out.get("output_type") == "error" and out.get("ename") == "SystemExit"
+
+
+def _systemexit_code(out: dict) -> int:
+    """Map an IPython SystemExit error output to CPython's integer exit status.
+
+    Because a Colab Jupyter kernel must stay alive across executions, IPython
+    catches `SystemExit` and reports it as `output_type == "error"`
+    (`ename == "SystemExit"`) instead of terminating the kernel process.
+    Treating it like an uncaught exception would turn `sys.exit(0)` (e.g.
+    `argparse --help`, `unittest.main()`) into exit 1 and collapse `sys.exit(N)`
+    into 1. Mirror CPython instead:
+      - `sys.exit()` / `sys.exit(None)` / `sys.exit(0)` -> 0
+      - `sys.exit(<int>)`                                -> <int>
+      - `sys.exit('msg')` (any non-int)                  -> 1
+    """
+    evalue = (out.get("evalue") or "").strip()
+    if evalue in ("", "None", "0"):
+        return 0
+    try:
+        return int(evalue)
+    except ValueError:
+        return 1
+
+
+def _exit_code_from_outputs(outputs: list[dict]) -> int:
+    """Derive the CLI exit code from a cell's kernel outputs.
+
+    `SystemExit` follows CPython exit-code semantics (see `_systemexit_code`);
+    any other `output_type == "error"` (uncaught exception, SyntaxError) is 1.
+    """
+    code = 0
+    for out in outputs:
+        if out.get("output_type") != "error":
+            continue
+        if _is_systemexit(out):
+            ec = _systemexit_code(out)
+            code = ec if ec != 0 else code
+        else:
+            return 1
+    return code
+
+
+def _make_script_output_hook(output_image: Optional[str] = None):
+    """Build an `output_hook` that renders outputs while giving `SystemExit` CPython UX.
+
+    IPython renders `SystemExit` with `"An exception has occurred, use %tb to
+    see the full traceback."` even for `sys.exit(0)`. Suppress that banner for
+    empty/None/integer exit codes (silent in CPython), and for a non-integer
+    message like `sys.exit("boom")` write only the message to stderr.
+    """
+
+    def hook(out):
+        if _is_systemexit(out):
+            evalue = (out.get("evalue") or "").strip()
+            if evalue not in ("", "None"):
+                try:
+                    int(evalue)
+                except ValueError:
+                    sys.stderr.write(f"{evalue}\n")
+                    sys.stderr.flush()
+            return
+        display_output(out, output_image)
+
+    return hook
 
 
 def exec_command(
@@ -477,9 +544,10 @@ def _exec(state, session, file, output_image, timeout, env, secret, cells,
         on_session_started=on_sess_started,
     )
     try:
-        # Ensure we are in /content which is the standard Colab working directory
         runtime.execute_code(
-            "import os; os.makedirs('/content', exist_ok=True); os.chdir('/content')"
+            "import os, warnings; "
+            "warnings.filterwarnings('ignore', message='To exit: use'); "
+            "os.makedirs('/content', exist_ok=True); os.chdir('/content')"
         )
     except Exception as e:
         # The try/finally that stops the runtime starts later; without this
@@ -504,6 +572,7 @@ def _exec(state, session, file, output_image, timeout, env, secret, cells,
         raise e
 
     failed = []
+    failed_code = 0
     records = []
     exit_code = 0
     started = time.monotonic()
@@ -626,8 +695,10 @@ def _exec(state, session, file, output_image, timeout, env, secret, cells,
                 emitter.emit(rec)
                 records.append(rec)
             state.history.log_event(name, "execution", event)
-            if any(o.get("output_type") == "error" for o in outputs or []):
+            cell_exit_code = _exit_code_from_outputs(outputs or [])
+            if cell_exit_code:
                 failed.append(block["label"])
+                failed_code = cell_exit_code
                 if stop_on_error and i + 1 < total:
                     typer.echo(
                         f"[colab] Stopping at {block['label']} (--stop-on-error); "
@@ -652,7 +723,7 @@ def _exec(state, session, file, output_image, timeout, env, secret, cells,
             err=True,
         )
     if emitter:
-        exit_code = exit_code or (1 if failed else 0)
+        exit_code = exit_code or (failed_code if failed else 0)
         duration = time.monotonic() - started
         emitter.emit(build_summary(
             records, duration_s=duration, session=name,
@@ -665,7 +736,7 @@ def _exec(state, session, file, output_image, timeout, env, secret, cells,
     if exit_code:
         raise typer.Exit(exit_code)
     if failed:
-        raise typer.Exit(1)
+        raise typer.Exit(failed_code)
 
 
 def add_seen_before(rec, history) -> None:
@@ -694,7 +765,7 @@ def add_seen_before(rec, history) -> None:
 def _output_hook(emitter, stream_events, index, output_image):
     """Show output as it arrives, or with --json-stream emit it as events."""
     if emitter is None:
-        return lambda o: display_output(o, output_image)
+        return _make_script_output_hook(output_image)
 
     def hook(o):
         if stream_events and "text" in o and o.get("output_type", "stream") == "stream":
@@ -740,7 +811,6 @@ def repl(
         on_session_started=on_sess_started,
     )
     try:
-        # Ensure we are in /content which is the standard Colab working directory
         runtime.execute_code(
             "import os; os.makedirs('/content', exist_ok=True); os.chdir('/content')"
         )

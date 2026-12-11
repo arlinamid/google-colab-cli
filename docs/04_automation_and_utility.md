@@ -1,5 +1,6 @@
 ---
 log:
+2026-12-11: Merged upstream's version-gated notices (#276) into this fork's updater: `colab update` and the daily check fetch `notices_url` next to the fork release and Google's PyPI, and print matching notices as `[colab] Notice: ...`. Unsolicited notices go to stderr like the upgrade banner. Google's notices describe Google's versions; they are matched against this fork's version, whose first three parts are the Google base. `check_for_updates` returns the fork version it found, and `colab update --install` installs only when that is newer (a failed check installs nothing). Upstream's stricter version parsing (no prerelease, dev, local or yanked versions) applies to both sources. `colab logout` is upstream's now (#266 merged); it was taken early on 2026-11-25.
 2026-11-25: Took upstream PR #266 (`colab logout`, by Koji Shukawa) before Google merged it.
 2026-11-20 (upstream #212 and #259, not merged here): upstream made the inline Drive hook in `commands/automation.py` parse propagation responses defensively and report failures instead of dumping HTML and retrying. This fork already does all of that in `drive_auth.perform_drive_authorization` (`parse_colab_json`, `explain_propagation_failure` with the multi-account guidance, an error reply to the kernel so the mount does not wait out its timeout), so the sync kept the fork's hook and tests.
 2026-11-20: The unsolicited upgrade banner (daily background fetch and the cached banner) is printed to stderr, not stdout. With an older install it ended up in machine-readable stdout and broke `colab exec --json`, `colab run --json`, `colab tray --snapshot --json` and the other JSON outputs. An explicit `colab update` still prints its result to stdout.
@@ -212,20 +213,23 @@ How each provider supplies the scopes:
         Git commit hash using `git rev-parse --short HEAD`.
     -   Dynamic versioning is supported in the build system via `hatch-vcs`.
 
-### 8. Auto-Update (`colab update`)
+### 8. Auto-Update & Standalone Notices (`colab update`)
 
--   **Action**: Check if a new version of the Colab CLI is available.
--   **Auto-check**: The CLI automatically checks for updates once every 24 hours
-    during the execution of any command. Independently, the cached
-    `latest_version` (see below) is consulted on **every** invocation so the
-    upgrade banner remains visible between fetches without requiring a network
+-   **Action**: Check if a new version of the Colab CLI or any standalone
+    version-gated advisory notice is available.
+-   **Auto-check**: The CLI automatically fetches PyPI and the standalone
+    notices feed once every 24 hours during the execution of any non-suppressed
+    command. Independently, the cached `latest_version` and `update_notices`
+    are consulted on **every** invocation so upgrade and standalone notice
+    banners remain visible between fetches without requiring a network
     round-trip.
 -   **Suppressed subcommands**: To keep machine-parseable output clean, the
     daily fetch and the cached banner are suppressed for `update` (which
     runs its own check), `version`, `log`, `pay`, `url`, `help`, and
     `whoami`. The list lives as `_AUTO_UPDATE_SUPPRESSED` in the global
     Typer callback in `cli.py`.
--   **Manual-check**: `colab update` forces a check and prints the status.
+-   **Manual-check**: `colab update` forces a check and prints the status plus
+    any matching notices.
 -   **Two sources** (this repository is a fork of Google's CLI):
     -   **Fork releases** (`fork_release_url`, default
         `https://api.github.com/repos/arlinamid/google-colab-cli/releases/latest`):
@@ -239,27 +243,42 @@ How each provider supplies the scopes:
         already included in a pending fork upgrade. It is never offered for
         installation: installing Google's package would replace the fork and
         drop its changes.
-    -   Versions are compared with PEP 440, falling back to string equality when
-        a version is unparseable. Requests send a `User-Agent` (GitHub requires
+    -   **Google's notices** (`notices_url`, default
+        `https://raw.githubusercontent.com/googlecolab/google-colab-cli/refs/tags/notices/notices.json`,
+        upstream #276, managed with `tools/notices.py`, see
+        [10_update_notices.md](10_update_notices.md)): a JSON array
+        `[{"affects": "<1.0.0", "message": "..."}]` (or `{"notices": [...]}`).
+        Each `affects` is a PEP 440 specifier matched against the installed
+        version (prereleases included). ANSI and control characters are
+        stripped, messages are cut at 500 characters, and at most 3 distinct
+        notices are printed, also when no upgrade is pending. HTTP 404 (no
+        `notices` tag) clears the cached notices silently; other failures keep
+        them.
+    -   Versions are compared with PEP 440; only stable releases are offered
+        (no prerelease, dev or local versions), and an unparseable current
+        version is never upgraded. Requests send a `User-Agent` (GitHub requires
         one). One failed source does not stop the other.
     -   Persisted in `~/.config/colab-cli/settings.json`: `update_url`,
         `fork_release_url`, `last_check` (daily throttle), `enable_update_check`
         (master switch for the fetch and the cached banner), `latest_version`
-        (highest fork version seen, never downgraded, kept across failed checks)
-        and `latest_wheel_url` (that release's wheel).
+        (highest fork version seen, never downgraded, kept across failed checks),
+        `latest_wheel_url` (that release's wheel), `notices_url` and
+        `update_notices` (the last fetched notices, re-matched on every run).
 -   **Notification**: a newer fork release prints the upgrade banner with
     `Run 'pip install --upgrade <wheel URL>' to update.` (or
     `uv tool install --force <wheel URL>` for a uv tool install, on every OS); a release
     without a wheel points to the releases page. On Linux and macOS the banner
     also says `You can run 'colab update --install' to upgrade in place.` The
     cached banner shown between fetches uses `Run 'colab update' to update.`
+    Matching notices follow as `[colab] Notice: <message>`; when a banner and
+    notices are shown unsolicited, the silence hint is printed once.
 -   **Self-install (`--install`)**: an opt-in flag that installs the cached
     `latest_wheel_url` in place (**Linux and macOS**): `uv tool install --force
     <wheel>` when `sys.executable` is inside a `uv/tools` directory (either
     path separator, so it is also detected on Windows), otherwise
     `<sys.executable> -m pip install -U <wheel>`. With no known wheel it exits 1
-    and points to the releases page. When the cached `latest_version` is not
-    newer than the install it is a silent no-op; a failing install command's
+    and points to the releases page. When the check finds no fork release newer
+    than the install, or the check fails, it is a silent no-op; a failing install command's
     exit code is propagated. Other platforms exit non-zero with a message.
 
 ### 9. Identity Inspection (`colab whoami`) [developer-only]

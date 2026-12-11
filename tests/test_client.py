@@ -296,6 +296,7 @@ def test_client_assign_new(client, mock_session):
     assert mock_session.request.call_count == 2
     last_call_args = mock_session.request.call_args_list[1]
     assert last_call_args.kwargs["headers"]["X-Goog-Colab-Token"] == "xsrf_token"
+    assert last_call_args.kwargs["data"] == b"{}"
 
 
 def test_client_assign_412_raises_too_many_assignments(client, mock_session):
@@ -339,7 +340,46 @@ def test_client_unassign(client, mock_session):
     assert (
         last_call_args.kwargs["headers"]["X-Goog-Colab-Token"] == "unassign_xsrf_token"
     )
+    assert last_call_args.kwargs["data"] == b"{}"
     assert "unassign/my_endpoint" in last_call_args.args[1]
+
+
+def test_post_without_body_defaults_to_minimal_json_body(client, mock_session):
+    resp = MagicMock()
+    resp.ok = True
+    resp.text = ""
+    mock_session.request.return_value = resp
+
+    client._issue_request("https://colab.research.google.com/test", method="POST")
+    assert mock_session.request.call_args.kwargs["data"] == b"{}"
+
+
+def test_post_with_explicit_body_is_not_overwritten(client, mock_session):
+    resp = MagicMock()
+    resp.ok = True
+    resp.text = ""
+    mock_session.request.return_value = resp
+
+    client._issue_request(
+        "https://colab.research.google.com/test", method="POST", json={"k": "v"}
+    )
+    assert "data" not in mock_session.request.call_args.kwargs
+    assert mock_session.request.call_args.kwargs["json"] == {"k": "v"}
+
+    client._issue_request(
+        "https://colab.research.google.com/test", method="POST", data=b"raw"
+    )
+    assert mock_session.request.call_args.kwargs["data"] == b"raw"
+
+
+def test_get_does_not_attach_default_post_body(client, mock_session):
+    resp = MagicMock()
+    resp.ok = True
+    resp.text = ""
+    mock_session.request.return_value = resp
+
+    client._issue_request("https://colab.research.google.com/test", method="GET")
+    assert "data" not in mock_session.request.call_args.kwargs
 
 
 def test_client_assign_existing(client, mock_session):
@@ -482,7 +522,8 @@ def test_client_assign_url_includes_shape_hm(client, mock_session):
     assert "shape=hm" in post_url
 
 
-def test_client_assign_url_omits_shape_for_standard(client, mock_session):
+@pytest.mark.parametrize("shape", [None, Shape.STANDARD])
+def test_client_assign_url_omits_shape_for_standard(client, mock_session, shape):
     get_resp = MagicMock()
     get_resp.ok = True
     get_resp.text = ")]}'\n" + json.dumps(
@@ -504,10 +545,12 @@ def test_client_assign_url_omits_shape_for_standard(client, mock_session):
     )
     mock_session.request.side_effect = [get_resp, post_resp]
 
-    client.assign(uuid.uuid4())
+    client.assign(uuid.uuid4(), shape=shape)
 
     get_url = mock_session.request.call_args_list[0].args[1]
     assert "shape=" not in get_url
+    post_url = mock_session.request.call_args_list[1].args[1]
+    assert "shape=" not in post_url
 
 
 @pytest.mark.parametrize(
@@ -516,9 +559,10 @@ def test_client_assign_url_omits_shape_for_standard(client, mock_session):
         (Accelerator.T4, True, Shape.HIGH_RAM),
         (Accelerator.A100, True, Shape.HIGH_RAM),
         (Accelerator.NONE, True, Shape.HIGH_RAM),
-        (Accelerator.L4, True, None),
-        (Accelerator.V5E1, True, None),
-        (Accelerator.T4, False, None),
+        (Accelerator.L4, True, Shape.STANDARD),
+        (Accelerator.V5E1, True, Shape.STANDARD),
+        (Accelerator.V6E1, True, Shape.STANDARD),
+        (Accelerator.T4, False, Shape.STANDARD),
     ],
 )
 def test_resolve_assign_shape(accelerator, high_mem, expected):
@@ -621,16 +665,16 @@ def env_proxies(monkeypatch):
     return monkeypatch
 
 
-def test_bodyless_post_through_a_proxy_is_sent_chunked(client, mock_session, env_proxies):
-    """A forward proxy in front of Colab answers a POST that carries a
-    Content-Length (even 0) with 411 Length Required, but passes a chunked
-    one (upstream issue #270). An empty iterator makes requests send
-    Transfer-Encoding: chunked with no body."""
-    env_proxies.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+@pytest.mark.parametrize("proxy", [None, "http://proxy.example:3128"])
+def test_bodyless_post_carries_a_two_byte_body(client, mock_session, env_proxies, proxy):
+    """Google's frontend and forward proxies answer a POST with
+    Content-Length: 0 with 411 Length Required (upstream issues #270, #299),
+    so a body-less POST is sent as ``{}`` with or without a proxy."""
+    if proxy:
+        env_proxies.setenv("HTTPS_PROXY", proxy)
     mock_session.request.return_value.text = ""
     client._issue_request("https://colab.research.google.com/tun/m/assign", method="POST")
-    data = mock_session.request.call_args.kwargs["data"]
-    assert not isinstance(data, (bytes, str)) and list(data) == []
+    assert mock_session.request.call_args.kwargs["data"] == b"{}"
 
 
 def test_post_with_a_body_through_a_proxy_is_unchanged(client, mock_session, env_proxies):
@@ -639,16 +683,4 @@ def test_post_with_a_body_through_a_proxy_is_unchanged(client, mock_session, env
     client._issue_request(
         "https://colab.research.google.com/tun/m/x", method="POST", json={"a": 1}
     )
-    assert "data" not in mock_session.request.call_args.kwargs
-
-
-@pytest.mark.parametrize("no_proxy", [None, "colab.research.google.com"])
-def test_bodyless_post_without_a_proxy_is_unchanged(
-    client, mock_session, env_proxies, no_proxy
-):
-    if no_proxy:
-        env_proxies.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-        env_proxies.setenv("NO_PROXY", no_proxy)
-    mock_session.request.return_value.text = ""
-    client._issue_request("https://colab.research.google.com/tun/m/assign", method="POST")
     assert "data" not in mock_session.request.call_args.kwargs
