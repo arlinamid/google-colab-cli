@@ -46,6 +46,7 @@ done
 
 echo "== A2: an unknown session exits 2 with an actionable message (offline) =="
 OFFLINE_DIR="$(mktemp -d)"
+trap 'rm -rf "$OFFLINE_DIR"' EXIT
 OFFLINE_CFG="$OFFLINE_DIR/sessions.json"
 # colab ssh checks for a key first; give it one so the session check runs.
 echo "ssh-ed25519 AAAAOFFLINE offline@test" > "$OFFLINE_DIR/k.pub"
@@ -61,6 +62,8 @@ if ! printf '%s' "$A2_OUT" | grep -q "not found"; then
   echo "FAIL: expected a 'not found' message for an unknown session"
   fail=1
 fi
+rm -rf "$OFFLINE_DIR"
+trap - EXIT
 
 if [ "$fail" -ne 0 ]; then
   echo "OFFLINE SMOKE FAILED"
