@@ -10,6 +10,33 @@ below corresponds to a tag of the same name.
 
 ## [Unreleased]
 
+## [0.8.1.1] - 2026-12-13
+
+Based on Google's Colab CLI 0.8.1, with Google's changes up to [#350](https://github.com/googlecolab/google-colab-cli/pull/350): `colab ssh` works again after Colab began refusing it with 403 Forbidden, Google's update notices, `colab start`, and exit codes that follow `sys.exit`. Google plans to move its 1.0.0 release to the Colab Public API, which will need a new sign-in and a Google Cloud project (upstream issue [#289](https://github.com/googlecolab/google-colab-cli/issues/289)); this release does not change sign-in yet.
+
+### Changed
+
+- **exec, run:** a script's `sys.exit(0)` now ends `colab exec` and `colab run` with exit code 0, and `sys.exit(N)` with N; an exception still gives 1. IPython's "To exit: use 'exit'" warning is no longer shown. A notebook still runs its remaining cells unless you pass `--stop-on-error`, and the exit code is that of the last failed cell (upstream [#280](https://github.com/googlecolab/google-colab-cli/pull/280), [#293](https://github.com/googlecolab/google-colab-cli/pull/293)).
+- **status, stop:** `colab status -s NAME` exits 1 when there is no such session, and `colab stop` writes that message to stderr. `colab stop -s NAME --all` is refused with exit 2 (upstream [#298](https://github.com/googlecolab/google-colab-cli/pull/298), [#330](https://github.com/googlecolab/google-colab-cli/pull/330), [#331](https://github.com/googlecolab/google-colab-cli/pull/331)).
+- **stop:** `-s` also takes a runtime endpoint, and a session whose release fails stays in `sessions.json` so it can be stopped again; `--endpoint` and `--orphans` work as before (upstream [#315](https://github.com/googlecolab/google-colab-cli/pull/315)).
+- **new:** requests without a body now always carry the two-byte body `{}`, with or without a proxy. This replaces this fork's own proxy-only fix for 411 Length Required from 0.8.0.6 (upstream [#316](https://github.com/googlecolab/google-colab-cli/pull/316)).
+- **new:** `--high-mem` is checked against what each accelerator offers, G4 and H100 included (upstream [#345](https://github.com/googlecolab/google-colab-cli/pull/345)).
+- **settings:** `use_public_api` in `settings.json` takes effect when `--public-api` is not given (upstream [#329](https://github.com/googlecolab/google-colab-cli/pull/329)).
+
+### Added
+
+- **update:** `colab update` and the daily update check also print Google's notices that apply to your version, as `[colab] Notice: ...`; unasked, they go to stderr like the upgrade message. `"enable_update_check": false` in `settings.json` turns off the daily check, notices included. The notices are matched against the first three parts of this fork's version, which is Google's version (upstream [#276](https://github.com/googlecolab/google-colab-cli/pull/276)).
+- **new:** `colab start` is another name for `colab new` (upstream [#302](https://github.com/googlecolab/google-colab-cli/pull/302)).
+- **plugin:** a plugin manifest for Google Antigravity (upstream [#337](https://github.com/googlecolab/google-colab-cli/pull/337)).
+
+### Fixed
+
+- **ssh:** `colab ssh`, `colab forward`, scp transfers and the tray's SSH file transfers work again: since 2026-12-02 Colab answered every fresh runtime with 403 Forbidden, because the connection sent an Origin header (upstream issue [#320](https://github.com/googlecolab/google-colab-cli/issues/320), fixed by [#325](https://github.com/googlecolab/google-colab-cli/pull/325)).
+- **ssh:** `colab ssh` works with Git for Windows' own ssh (MSYS): key and helper paths use forward slashes, and the null device is the one that ssh understands (upstream [#295](https://github.com/googlecolab/google-colab-cli/pull/295)).
+- **new:** when Colab answers 502, 503 or 504, or does not answer in time, `colab new` and `colab run` say what to try instead of printing the raw error (upstream [#308](https://github.com/googlecolab/google-colab-cli/pull/308)).
+- **files:** error messages of `upload`, `download`, `ls`, `rm` and `edit` no longer contain the runtime's access token (upstream [#335](https://github.com/googlecolab/google-colab-cli/pull/335), [#347](https://github.com/googlecolab/google-colab-cli/pull/347)).
+- **update:** `colab update --install` installs only when the release it found is newer than yours; when the check fails, it installs nothing. A uv tool install is recognised with Windows path separators too (upstream [#303](https://github.com/googlecolab/google-colab-cli/pull/303), [#349](https://github.com/googlecolab/google-colab-cli/pull/349)).
+
 ## [0.8.0.6] - 2026-11-25
 
 Sign out with `colab logout`, uploads of large files, and fixes for connections that drop without closing, `colab ssh` with OpenSSH connection sharing and `colab new` behind a proxy; Google's changes up to [#279](https://github.com/googlecolab/google-colab-cli/pull/279). Still based on Google's Colab CLI 0.8.0.
@@ -278,6 +305,7 @@ First release of this fork: Google's Colab CLI 0.7.5 with Windows fixes and extr
   `colaboratory`-scope / `pa.googleapis.com` pre-flight remediation messaging,
   superseded by the TFE keep-alive ping. ([#61](https://github.com/googlecolab/google-colab-cli/pull/61))
 
+[0.8.1.1]: https://github.com/arlinamid/google-colab-cli/releases/tag/v0.8.1.1
 [0.8.0.6]: https://github.com/arlinamid/google-colab-cli/releases/tag/v0.8.0.6
 [0.8.0.5]: https://github.com/arlinamid/google-colab-cli/releases/tag/v0.8.0.5
 [0.8.0.4]: https://github.com/arlinamid/google-colab-cli/releases/tag/v0.8.0.4
