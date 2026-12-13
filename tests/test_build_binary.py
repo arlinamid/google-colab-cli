@@ -90,22 +90,23 @@ def test_the_cli_and_the_tray_import_none_of_the_excluded_packages():
     assert out.strip() == "[]"
 
 
-@pytest.mark.parametrize("workflow", ["release.yml", "ci.yml"])
-def test_binaries_are_built_with_the_tray_and_without_dev_tools(workflow):
-    with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as f:
-        text = f.read()
-    builds = [line for line in text.splitlines() if "packaging/build_binary.py" in line and "run" in line]
-    assert builds
-    for line in builds:
-        assert re.search(r"--no-dev\b", line), line
-        assert re.search(r"--extra tray\b", line), line
+def test_no_workflow_builds_a_binary():
+    """GitHub turned Actions off on this fork more than once; PyInstaller
+    builds on three OSes were the heaviest jobs, so binaries are built only
+    by hand now (packaging/build_binary.py)."""
+    folder = os.path.join(ROOT, ".github", "workflows")
+    for name in os.listdir(folder):
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            lines = [line for line in f if not line.lstrip().startswith("#")]
+        text = "".join(lines).lower()
+        assert "build_binary" not in text, name
+        assert "pyinstaller" not in text, name
 
 
-@pytest.mark.parametrize("workflow", ["release.yml", "ci.yml"])
-def test_the_binary_smoke_test_checks_the_tray(workflow):
-    with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as f:
-        text = f.read()
-    assert 'tray --self-check' in text
+def test_the_documented_build_uses_the_tray_and_no_dev_tools():
+    doc = build_binary.__doc__
+    assert re.search(r"--no-dev\b", doc)
+    assert re.search(r"--extra tray\b", doc)
 
 
 def _ico_entries(data: bytes):

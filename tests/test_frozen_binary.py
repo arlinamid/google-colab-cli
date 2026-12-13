@@ -50,10 +50,16 @@ def test_proxy_command_from_python_is_unchanged(mocker):
     assert shlex.split(cmd)[:3] == [sys.executable, "-m", "colab_cli.cli"]
 
 
-def test_update_hint_for_a_binary_points_to_the_download(frozen):
-    hint = auto_update._get_install_command("https://x/google_colab_cli-1.0-py3-none-any.whl")
-    assert hint.startswith("download")
-    assert auto_update.RELEASES_PAGE in hint
+def test_update_hint_for_a_binary_installs_the_wheel(frozen):
+    """Releases have no binaries any more: point to the wheel instead."""
+    url = "https://x/google_colab_cli-1.0-py3-none-any.whl"
+    hint = auto_update._get_install_command(url)
+    assert hint.startswith(f"uv tool install {url}")
+    assert "no binary" in hint
+
+
+def test_update_hint_for_a_binary_without_a_wheel(frozen):
+    assert auto_update.RELEASES_PAGE in auto_update._get_install_command(None)
 
 
 def test_install_flag_refuses_for_a_binary(frozen, mocker):
@@ -67,6 +73,7 @@ def test_install_flag_refuses_for_a_binary(frozen, mocker):
     assert result.exit_code == 1
     run.assert_not_called()
     assert "binary" in result.output
+    assert "uv tool install https://x/w.whl" in result.output
 
 
 def test_the_binary_starts_its_children_as_fresh_binaries(monkeypatch):

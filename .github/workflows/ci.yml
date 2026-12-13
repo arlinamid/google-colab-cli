@@ -1,16 +1,17 @@
 name: CI
 
-# Keep the load small. GitHub disabled Actions on this fork in November 2026,
-# when every branch push started 11 jobs, three of them on macOS and three of
-# them PyInstaller builds. Now:
+# Keep the load small. GitHub turned Actions off on this fork in November
+# 2026, when every branch push started 11 jobs, three of them on macOS and
+# three of them PyInstaller builds, and again in December 2026. No workflow
+# builds the standalone binary any more (packaging/build_binary.py, by hand).
+# Now:
 # - push to any branch: lint and unit tests on Linux and Windows, Python 3.12
 #   (2 jobs); nothing for changes to docs, Markdown or examples only;
 # - pull request to main, when opened, reopened or marked ready: the full test
 #   matrix with macOS, and a wheel install check (6 jobs); later pushes to the
 #   PR branch run the 2 push jobs only;
 # - manual run (Actions tab or `gh workflow run CI --ref BRANCH`): the full
-#   matrix, plus the three standalone binaries with `-f binaries=true`. Run it
-#   once before merging a release PR. Tags build the binaries in release.yml.
+#   matrix. Run it once before merging a release PR.
 on:
   push:
     branches: ["**"]
@@ -20,11 +21,6 @@ on:
     types: [opened, reopened, ready_for_review]
     paths-ignore: ["docs/**", "**/*.md", "examples/**"]
   workflow_dispatch:
-    inputs:
-      binaries:
-        description: "Also build and run the standalone binaries (3 jobs, one on macOS)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -127,73 +123,3 @@ jobs:
         with:
           name: dist-${{ matrix.os }}
           path: dist/
-
-  binary:
-    # Only on request: `gh workflow run CI --ref BRANCH -f binaries=true`.
-    name: Standalone binary (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' && inputs.binaries
-    needs: test
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Fetch upstream release tags
-        shell: bash
-        run: git fetch --tags --force https://github.com/googlecolab/google-colab-cli.git 'refs/tags/v*:refs/tags/v*'
-
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-          # macOS sets UV_NO_CACHE (static OpenSSL), so there is no cache to
-          # save; setup-uv v7 fails the job on that unless told it is fine.
-          ignore-nothing-to-cache: true
-
-      # Same build as release.yml, so a broken binary shows up before a tag.
-      # cryptography has no macOS x64 wheel, so uv builds it from source.
-      # Linked dynamically, it needs Homebrew's libssl.3.dylib, but PyInstaller
-      # bundles Python's older libssl.3.dylib of the same name, and the binary
-      # fails with "Symbol not found: _SSL_get0_group_name". Link OpenSSL
-      # statically instead, and skip the uv cache so no dynamically linked
-      # build is reused.
-      - name: Static OpenSSL for cryptography (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
-          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-          echo "UV_NO_CACHE=1" >> "$GITHUB_ENV"
-
-      - name: Install dependencies
-        run: uv sync --locked
-
-      - name: cryptography must not link a libssl dylib (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          so=$(uv run python -c "import cryptography.hazmat.bindings._rust as m; print(m.__file__)")
-          otool -L "$so"
-          if otool -L "$so" | grep -q libssl; then echo "cryptography links libssl dynamically"; exit 1; fi
-
-      - name: Build and run the colab binary
-        shell: bash
-        run: |
-          uv run --locked --exact --no-dev --extra tray --with pyinstaller==6.22.3 python packaging/build_binary.py colab
-          bin=dist/bin/colab
-          if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
-          "$bin" version
-          "$bin" readme | head -1 | grep -F "Colab CLI"
-          for cmd in secret hf clone forward share keepalive ssh exec run stop; do
-            "$bin" "$cmd" --help > /dev/null
-          done
-          # The tray's Qt is inside: load it and draw the icons offscreen.
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install -y -qq libegl1 libxkbcommon0 libfontconfig1 > /dev/null
-          fi
-          "$bin" tray --self-check

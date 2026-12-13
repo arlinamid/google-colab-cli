@@ -1,5 +1,6 @@
 ---
 log:
+2026-12-13: Releases no longer include standalone binaries (GitHub turned Actions off on the fork again, and the binary builds were removed from the workflows). For a binary, the upgrade hint and `colab update --install` now give `uv tool install <wheel URL>` for the release's wheel instead of a download from the releases page.
 2026-12-11: Merged upstream's version-gated notices (#276) into this fork's updater: `colab update` and the daily check fetch `notices_url` next to the fork release and Google's PyPI, and print matching notices as `[colab] Notice: ...`. Unsolicited notices go to stderr like the upgrade banner. Google's notices describe Google's versions; they are matched against this fork's version, whose first three parts are the Google base. `check_for_updates` returns the fork version it found, and `colab update --install` installs only when that is newer (a failed check installs nothing). Upstream's stricter version parsing (no prerelease, dev, local or yanked versions) applies to both sources. `colab logout` is upstream's now (#266 merged); it was taken early on 2026-11-25.
 2026-11-25: Took upstream PR #266 (`colab logout`, by Koji Shukawa) before Google merged it.
 2026-11-20 (upstream #212 and #259, not merged here): upstream made the inline Drive hook in `commands/automation.py` parse propagation responses defensively and report failures instead of dumping HTML and retrying. This fork already does all of that in `drive_auth.perform_drive_authorization` (`parse_colab_json`, `explain_propagation_failure` with the multi-account guidance, an error reply to the kernel so the mount does not wait out its timeout), so the sync kept the fork's hook and tests.
@@ -267,7 +268,9 @@ How each provider supplies the scopes:
 -   **Notification**: a newer fork release prints the upgrade banner with
     `Run 'pip install --upgrade <wheel URL>' to update.` (or
     `uv tool install --force <wheel URL>` for a uv tool install, on every OS); a release
-    without a wheel points to the releases page. On Linux and macOS the banner
+    without a wheel points to the releases page. In the standalone binary the
+    hint is `uv tool install <wheel URL>` too, because releases have no binary
+    any more; `--install` refuses there and prints the same command. On Linux and macOS the banner
     also says `You can run 'colab update --install' to upgrade in place.` The
     cached banner shown between fetches uses `Run 'colab update' to update.`
     Matching notices follow as `[colab] Notice: <message>`; when a banner and

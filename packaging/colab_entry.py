@@ -14,7 +14,7 @@
 
 """Entry point for the standalone `colab` binary built with PyInstaller.
 
-See .github/workflows/release.yml (build-binaries). The binary also runs as
+Build it with packaging/build_binary.py; no workflow builds it. It also runs as
 its own ssh ProxyCommand (`colab ssh --proxy-mode ...`), see _proxy_command.
 """
 

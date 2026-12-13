@@ -336,10 +336,13 @@ def _is_standalone_binary() -> bool:
 
 def _get_install_command(wheel_url: Optional[str]) -> str:
     """Return the command that installs the fork's release wheel."""
-    if _is_standalone_binary():
-        return f"download the new colab binary from {RELEASES_PAGE}"
     if not wheel_url:
         return f"see {RELEASES_PAGE}"
+    if _is_standalone_binary():
+        return (
+            f"uv tool install {wheel_url} (releases have no binary any more; "
+            "then use that colab instead of this one)"
+        )
     if _is_uv_tool_install():
         return f"uv tool install --force {wheel_url}"
     return f"pip install --upgrade {wheel_url}"
@@ -468,9 +471,11 @@ def self_install() -> None:
     import sys
 
     if _is_standalone_binary():
+        wheel_url = state.settings_store.load().latest_wheel_url
         typer.echo(
             "[colab] This is the standalone colab binary; it cannot replace "
-            f"itself. Download the new one from {RELEASES_PAGE}.",
+            "itself, and releases have no binary any more. Install the "
+            f"release with: {_get_install_command(wheel_url)}",
             err=True,
         )
         raise typer.Exit(code=1)

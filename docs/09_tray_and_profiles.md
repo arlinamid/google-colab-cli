@@ -1,5 +1,6 @@
 ---
 log:
+2026-12-13: No workflow builds the standalone binary any more (GitHub turned Actions off on the fork again); the binary, tray included, is built by hand with `packaging/build_binary.py`, and `colab tray --self-check` is run on it by hand.
 2026-11-20: File manager: a progress bar with files done / total, the file and the time (`--progress` lines from `upload`/`download`), a Cancel button that stops the whole process tree (taskkill /T on Windows; SIGTERM elsewhere, on which scp is killed), a red banner and a read-only remote side when the runtime is gone (from the tray's refresh or a "Session not found"), and a note that a failed or cancelled scp may leave a cut-short file. Section 5 documents the window in full. Tested live: per-file progress on a 30-file upload, cancel over the contents API (7 of 60 files copied) and over scp (no scp left running), and the banner after `colab stop` with the window open.
 2026-11-20: A two-pane file manager (`tray/files.py`, argv in `tray/file_ops.py`), opened with the Files button of a local card, in the style of Total Commander: this computer on the left (drive list, Up), the runtime on the right from `content`. Copy by drag and drop, the Upload/Download buttons or F5; F7 new folder, F8 delete (a local file goes to the recycle bin, a remote one after a confirmation, `rm -r` for a folder), Enter or double-click opens, Backspace goes up. The line at the bottom runs a command in the runtime's folder (`colab ssh -- sh -c` over ssh, otherwise `colab exec` with Python on stdin, so no key is needed). Transfers go over the contents API or scp (`--via`), chosen at the top and saved as `tray_transfer`. Every action is a CLI subcommand run with QProcess, one at a time. Tested live: the window's runner uploaded, downloaded, ran a command and deleted on an attached web UI runtime; the user tried it from the tray.
 2026-11-20: The SSH and forward buttons use `ssh_identity` from `settings.json` (or `COLAB_CLI_SSH_IDENTITY`) when the key is not `~/.ssh/id_ed25519` / `id_ecdsa`; before, they ended with "no SSH public key found".
@@ -206,15 +207,15 @@ draw cards and progress bars) plus a separate window: one event loop for the
 icon, the panel and notifications (no main-thread clash on macOS), a tray
 icon on Linux without PyGObject (StatusNotifier), and native SVG.
 
-The standalone binaries include the panel. They are built with the `[tray]`
+The standalone binary includes the panel. It is built by hand (no workflow builds it since December 2026) with the `[tray]`
 extra and without the dev tools (`uv run --locked --exact --no-dev --extra
 tray`), and `packaging/colab.spec` leaves out what neither the CLI nor the
 panel loads: pyarrow, pandas, IPython and jedi (jupyter-kernel-client pulls
 them in to move variables between kernels), pytest, QtNetwork, Qt's
 translations and the software OpenGL renderer (`packaging/build_binary.py`:
 `EXCLUDED_MODULES`, `keep_file`). `colab tray --self-check` (hidden) loads the
-panel's Qt code and draws the icons offscreen; the release and CI workflows
-run it on each binary.
+panel's Qt code and draws the icons offscreen; run it on each binary you
+build.
 
 - `colab tray [--interval 30] [--detach]`: refuses without a desktop (no
   `DISPLAY`/`WAYLAND_DISPLAY`, or WSL: exit 2, pointing to `--snapshot`) or
