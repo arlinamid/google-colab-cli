@@ -13,7 +13,7 @@ Designed to support seamless developer productivity, headless automation, and AI
 
 Google's CLI provisions runtimes and runs code on them from Linux and macOS. This fork runs the same commands **on Windows too**, and adds what long or unattended work needs: background jobs you can follow, results scripts and AI agents can read, a desktop panel, saved run setups and a watch on compute units.
 
-| | Google's Colab CLI 0.8.0 | This fork (0.8.0.N) |
+| | Google's Colab CLI 0.8.1 | This fork (0.8.1.N) |
 |---|---|---|
 | **Platforms** | Linux, macOS ("Windows is not supported") | Linux, macOS **and Windows** (PowerShell, cmd.exe, Git Bash): Drive mount, `colab edit`, `colab ssh`/`forward` with Windows OpenSSH, any code page |
 | **Desktop** | — | **`colab tray`**: a tray icon and panel with every runtime's progress, ETA, loss trend, compute units left, Log/SSH/Stop, notifications, start with the computer |
@@ -23,13 +23,13 @@ Google's CLI provisions runtimes and runs code on them from Linux and macOS. Thi
 | **Cost** | `colab usage` | a compute-unit **`--budget`** that stops the run, estimates per runtime, a low-balance warning |
 | **Execution control** | run the whole file | `--cells`, `--stop-on-error`, `--check`/`--check-only`, `--var NAME=JSON`; `--timeout` has no default limit and interrupts the kernel when set |
 | **Secrets and networking** | — | `colab secret` / `--secret`, `colab ssh -L` / `colab forward`, `colab share` (cloudflared, ngrok), `colab keepalive`, `colab hf`, `colab clone` |
-| **Updates** | from PyPI | `colab update` installs this fork's releases; a newer Google release is announced, never installed over the fork |
+| **Updates** | from PyPI | `colab update` installs this fork's releases and shows Google's notices for your version; a newer Google release is announced, never installed over the fork |
 
 ![The tray panel while a profile trains on a CPU runtime: epoch 2 of 5, the loss falling, the runtime's rate and the balance](docs/images/tray_panel_training.png)
 
 Commands only in this fork: `colab tray`, `colab profile`, `colab job`, `colab inspect`, `colab history`, `colab secret`, `colab forward`, `colab share`, `colab keepalive`, `colab hf`, `colab clone`. Design notes: [docs/09_tray_and_profiles.md](docs/09_tray_and_profiles.md) (tray, profiles, progress), [docs/08_agent_feedback.md](docs/08_agent_feedback.md) (JSON results, jobs, inspect, cost, history).
 
-Versions are numbered after the Google release they are based on: **0.8.0.N** is Google's 0.8.0 plus this fork's changes, so Google's next release (0.8.1) still sorts above it. Google's changes are merged in when they are released, and sometimes before: 0.8.0.6 already has Google's commits up to 25 November 2026 (#279). See [CHANGELOG.md](CHANGELOG.md).
+Versions are numbered after the Google release they are based on: **0.8.1.N** is Google's 0.8.1 plus this fork's changes, so Google's next release (0.8.2) still sorts above it. Google's changes are merged in when they are released, and sometimes before: 0.8.1.1 has Google's commits up to 11 December 2026 ([#350](https://github.com/googlecolab/google-colab-cli/pull/350)). See [CHANGELOG.md](CHANGELOG.md).
 
 > [!NOTE]
 > **Platform support:** Linux, macOS, and Windows (PowerShell and cmd.exe). `colab ssh --proxy-mode` reads stdin with a blocking read so it works as an OpenSSH ProxyCommand under Windows OpenSSH.
@@ -68,7 +68,7 @@ For the tray panel add the `[tray]` extra (it installs Qt, PySide6, about 80 MB)
 uv tool install "google-colab-cli[tray] @ git+https://github.com/arlinamid/google-colab-cli"
 ```
 
-This installs the `main` branch, which holds the latest release (and documentation fixes made since). If `main` has moved on since the release, `colab version` shows a development version such as `0.8.0.7.dev1`; `colab update --install` replaces it with the next release. To install one release, add its tag (`git+https://github.com/arlinamid/google-colab-cli@v0.8.0.6`), or install its wheel from the [releases page](https://github.com/arlinamid/google-colab-cli/releases).
+This installs the `main` branch, which holds the latest release (and documentation fixes made since). If `main` has moved on since the release, `colab version` shows a development version such as `0.8.1.2.dev1`; `colab update --install` replaces it with the next release. To install one release, add its tag (`git+https://github.com/arlinamid/google-colab-cli@v0.8.1.1`), or install its wheel from the [releases page](https://github.com/arlinamid/google-colab-cli/releases).
 
 `uv tool install google-colab-cli` / `pip install google-colab-cli` install Google's official release from PyPI instead, without this fork's changes.
 
@@ -193,7 +193,7 @@ The Colab backend only counts kernel activity as use, so `colab forward`, `colab
 * `-c, --client-oauth-config PATH` — Path to public OAuth client credentials configuration (default: `~/.colab-cli-oauth-config.json`).
 * `--config PATH` — Path to local session metadata storage (default: `~/.config/colab-cli/sessions.json`).
 * `--logtostderr` — Direct debug logging output to stderr.
-* `--public-api / --no-public-api` — List runtimes through Google's new Colab Public API (`colaboratory.googleapis.com`) instead of the tunnel API (default: off; also `COLAB_CLI_PUBLIC_API=1` or `use_public_api` in `settings.json`). Google's API currently refuses this CLI's sign-in; `colab test-public-api` checks which API your credentials can reach.
+* `--public-api / --no-public-api` — List runtimes through Google's new Colab Public API (`colaboratory.googleapis.com`) instead of the tunnel API (default: off; also `COLAB_CLI_PUBLIC_API=1` or `use_public_api` in `settings.json`, which apply when the flag is not given). Google plans to make this API the only one in its 1.0.0 release, with a new sign-in and a Google Cloud project ([#289](https://github.com/googlecolab/google-colab-cli/issues/289)). Google's API currently refuses this CLI's sign-in; `colab test-public-api` checks which API your credentials can reach.
 
 ---
 
